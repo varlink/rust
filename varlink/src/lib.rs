@@ -736,6 +736,11 @@ pub trait CallTrait {
 
 impl CallTrait for Call<'_> {
     fn reply_struct(&mut self, mut reply: Reply) -> Result<()> {
+        // A oneway call wants no reply, and the spec says none is sent:
+        // neither its result nor an error.
+        if self.is_oneway() {
+            return Ok(());
+        }
         if self.continues && (!self.wants_more()) {
             return Err(context!(ErrorKind::CallContinuesMismatch));
         }

@@ -75,6 +75,9 @@ pub struct Server {
     recv_buf: Vec<u8>,
     /// Pending events queue
     pending_events: VecDeque<ServerEvent>,
+    /// The request last handed out by `poll_event` is oneway: its replies
+    /// are not sent.
+    oneway: bool,
 }
 
 impl Server {
@@ -85,6 +88,7 @@ impl Server {
             send_buf: VecDeque::new(),
             recv_buf: Vec::new(),
             pending_events: VecDeque::new(),
+            oneway: false,
         }
     }
 
@@ -166,9 +170,12 @@ impl Server {
     ///
     /// `Ok(())` if the reply was queued, or an error if serialization fails.
     pub fn send_reply(&mut self, reply: Reply) -> Result<()> {
-        // Serialize the reply
-        let payload = serialize_reply(&reply)?;
-        self.send_buf.push_back(Transmit::new(payload));
+        // A oneway call wants no reply, and the spec says none is sent:
+        // neither its result nor an error.
+        if !self.oneway {
+            let payload = serialize_reply(&reply)?;
+            self.send_buf.push_back(Transmit::new(payload));
+        }
 
         // If this is the last reply (continues = false or None), go back to receiving
         if !reply.continues.unwrap_or(false) && self.state == ServerState::Processing {
@@ -201,7 +208,11 @@ impl Server {
     /// `Some(ServerEvent)` if there is an event available, or `None` if
     /// there are no pending events.
     pub fn poll_event(&mut self) -> Option<ServerEvent> {
-        self.pending_events.pop_front()
+        let event = self.pending_events.pop_front();
+        if let Some(ServerEvent::Request { request }) = &event {
+            self.oneway = request.oneway.unwrap_or(false);
+        }
+        event
     }
 
     /// Get the current state of the server.
@@ -282,6 +293,43 @@ mod tests {
         server.send_reply(reply).unwrap();
 
         // Should have something to transmit
+        assert!(server.poll_transmit().is_some());
+    }
+
+    #[test]
+    fn test_oneway_request_gets_no_reply() {
+        // A oneway call asks for no reply, and the varlink spec says the
+        // service must not send one: neither a result nor an error.
+        let mut server = Server::new();
+        server
+            .handle_input(b"{\"method\":\"org.example.Ping\",\"oneway\":true}\0")
+            .unwrap();
+        assert!(server.poll_event().is_some());
+        server
+            .send_reply(Reply {
+                parameters: None,
+                continues: None,
+                error: Some("org.example.Failed".into()),
+            })
+            .unwrap();
+        assert!(
+            server.poll_transmit().is_none(),
+            "a oneway call was answered"
+        );
+        assert!(server.is_receiving());
+
+        // The next call, not oneway, is answered.
+        server
+            .handle_input(b"{\"method\":\"org.example.Ping\"}\0")
+            .unwrap();
+        assert!(server.poll_event().is_some());
+        server
+            .send_reply(Reply {
+                parameters: None,
+                continues: None,
+                error: None,
+            })
+            .unwrap();
         assert!(server.poll_transmit().is_some());
     }
 

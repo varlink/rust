@@ -446,3 +446,29 @@ fn test_push_fd_multiple_and_cleared_after_send() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn test_oneway_call_gets_no_reply() -> Result<()> {
+    // A oneway call asks for no reply, and the varlink spec says the
+    // service must not send one: a client that sends oneway calls on a
+    // kept connection without reading would otherwise fill the socket with
+    // unread replies until the server blocks on writing.
+    let mut request = Request::create("org.example.Test.Method", None);
+    request.oneway = Some(true);
+    let mut out: Vec<u8> = Vec::new();
+    {
+        let mut call = Call::new(&mut out, &request);
+        call.reply_struct(Reply::parameters(None))?;
+        call.reply_method_not_found("org.example.Test.Other".into())?;
+    }
+    assert!(out.is_empty(), "a oneway call was answered: {:?}", out);
+
+    let request = Request::create("org.example.Test.Method", None);
+    let mut out: Vec<u8> = Vec::new();
+    {
+        let mut call = Call::new(&mut out, &request);
+        call.reply_struct(Reply::parameters(None))?;
+    }
+    assert_eq!(out.last(), Some(&0u8), "a call without oneway is answered");
+    Ok(())
+}

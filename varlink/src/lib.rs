@@ -264,7 +264,7 @@ pub use crate::stream::Stream;
 pub type VarlinkStream = Box<dyn Stream>;
 pub type ServerStream = Box<dyn Stream>;
 
-pub use crate::server::{listen, ListenConfig, Listener};
+pub use crate::server::{listen, listen_with_listener, ListenConfig, Listener};
 
 #[macro_use]
 pub mod error;
@@ -736,6 +736,11 @@ pub trait CallTrait {
 
 impl CallTrait for Call<'_> {
     fn reply_struct(&mut self, mut reply: Reply) -> Result<()> {
+        // A oneway call wants no reply, and the spec says none is sent:
+        // neither its result nor an error.
+        if self.is_oneway() {
+            return Ok(());
+        }
         if self.continues && (!self.wants_more()) {
             return Err(context!(ErrorKind::CallContinuesMismatch));
         }

@@ -264,7 +264,7 @@ pub use crate::stream::Stream;
 pub type VarlinkStream = Box<dyn Stream>;
 pub type ServerStream = Box<dyn Stream>;
 
-pub use crate::server::{listen, ListenConfig, Listener};
+pub use crate::server::{listen, listen_with_listener, ListenConfig, Listener};
 
 #[macro_use]
 pub mod error;

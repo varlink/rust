@@ -2,6 +2,58 @@ use crate::*;
 use serde_json::{from_slice, from_value};
 use std::{thread, time};
 
+#[cfg(unix)]
+#[test]
+fn activated_connection_serves_once() {
+    use std::io::{Read, Write};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let (mut client, socket) = UnixStream::pair().unwrap();
+    let listener = Listener::UNIX(Some(UnixListener::from(OwnedFd::from(socket))), true);
+    let service = VarlinkService::new("vendor", "test", "1", "url", vec![]);
+    client
+        .write_all(b"{\"method\":\"org.varlink.service.GetInfo\"}\0")
+        .unwrap();
+    client.shutdown(std::net::Shutdown::Write).unwrap();
+    listen_with_listener(service, listener, &ListenConfig::default()).unwrap();
+    let mut reply = Vec::new();
+    client.read_to_end(&mut reply).unwrap();
+    assert_eq!(reply.pop(), Some(0));
+    assert_eq!(
+        from_slice::<Reply>(&reply).unwrap().parameters.unwrap()["vendor"],
+        "vendor"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn activated_listener_still_accepts_connections() {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("tcp:{}", socket.local_addr().unwrap());
+    let service = VarlinkService::new("vendor", "test", "1", "url", vec![]);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let config = ListenConfig {
+        stop_listening: Some(stop.clone()),
+        ..Default::default()
+    };
+    let server = thread::spawn(move || {
+        listen_with_listener(service, Listener::TCP(Some(socket), true), &config)
+    });
+    for _ in 0..2 {
+        let conn = Connection::new(&address).unwrap();
+        assert_eq!(
+            OrgVarlinkServiceClient::new(conn)
+                .get_info()
+                .unwrap()
+                .vendor,
+            "vendor"
+        );
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    server.join().unwrap().unwrap();
+}
+
 #[test]
 fn test_listen() -> Result<()> {
     fn run_app<S: ?Sized + AsRef<str>>(address: &S, timeout: u64) -> Result<()> {

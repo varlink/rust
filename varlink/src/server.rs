@@ -523,10 +523,22 @@ pub fn listen<S: ?Sized + AsRef<str>, H: crate::ConnectionHandler + Send + Sync 
     address: &S,
     listen_config: &ListenConfig,
 ) -> Result<()> {
-    let handler = Arc::new(handler);
-    let listener = Listener::new(address)?;
+    listen_with_listener(handler, Listener::new(address)?, listen_config)
+}
 
+/// Serve an existing listener using the same configuration as [`listen`].
+/// On Unix, a connected activation socket serves one connection and then returns.
+pub fn listen_with_listener<H: crate::ConnectionHandler + Send + Sync + 'static>(
+    handler: H,
+    listener: Listener,
+    listen_config: &ListenConfig,
+) -> Result<()> {
     listener.set_nonblocking(false)?;
+    #[cfg(unix)]
+    if let Some(stream) = activated_stream(&listener)? {
+        return serve_stream(&handler, stream);
+    }
+    let handler = Arc::new(handler);
 
     let mut pool = ThreadPool::new(
         listen_config.initial_worker_threads,
@@ -540,7 +552,7 @@ pub fn listen<S: ?Sized + AsRef<str>, H: crate::ConnectionHandler + Send + Sync 
             .as_ref()
             .map(|_| 100)
             .unwrap_or(to_wait);
-        let mut stream = loop {
+        let stream = loop {
             match listener.accept(wait_time) {
                 Err(e) => match e.kind() {
                     ErrorKind::Timeout => {
@@ -574,31 +586,67 @@ pub fn listen<S: ?Sized + AsRef<str>, H: crate::ConnectionHandler + Send + Sync 
         let handler = handler.clone();
 
         pool.execute(move || {
-            let (r, mut w) = stream.split().unwrap();
-            let mut br = BufReader::new(r);
-            let mut iface: Option<String> = None;
-            loop {
-                match handler.handle(&mut br, &mut w, iface.clone()) {
-                    Ok((_, i)) => {
-                        iface = i;
-                        match br.fill_buf() {
-                            Err(_) => break,
-                            Ok([]) => break,
-                            _ => {}
-                        }
-                    }
-                    Err(err) => {
-                        match err.kind() {
-                            ErrorKind::ConnectionClosed | ErrorKind::SerdeJsonDe(_) => {}
-                            _ => {
-                                eprintln!("Worker error: {:?}", err);
-                            }
-                        }
-                        let _ = stream.shutdown();
-                        break;
-                    }
-                }
+            if let Err(err) = serve_stream(&*handler, stream) {
+                eprintln!("Worker error: {:?}", err);
             }
         });
     }
+}
+
+// Activation can supply either a listening socket or an accepted connection.
+// Probe a duplicate so the Listener keeps sole ownership of its original fd.
+#[cfg(unix)]
+fn activated_stream(listener: &Listener) -> Result<Option<Box<dyn Stream>>> {
+    use std::os::fd::OwnedFd;
+    match listener {
+        Listener::TCP(Some(socket), true) => {
+            let stream =
+                TcpStream::from(OwnedFd::from(socket.try_clone().map_err(map_context!())?));
+            Ok(stream
+                .peer_addr()
+                .is_ok()
+                .then(|| Box::new(stream) as Box<dyn Stream>))
+        }
+        Listener::UNIX(Some(socket), true) => {
+            let stream =
+                UnixStream::from(OwnedFd::from(socket.try_clone().map_err(map_context!())?));
+            Ok(stream
+                .peer_addr()
+                .is_ok()
+                .then(|| Box::new(stream) as Box<dyn Stream>))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn serve_stream<H: crate::ConnectionHandler>(
+    handler: &H,
+    mut stream: Box<dyn Stream>,
+) -> Result<()> {
+    let (r, mut w) = stream.split()?;
+    let mut br = BufReader::new(r);
+    let mut iface: Option<String> = None;
+    loop {
+        match handler.handle(&mut br, &mut w, iface.clone()) {
+            Ok((_, i)) => {
+                iface = i;
+                match br.fill_buf() {
+                    Err(_) => break,
+                    Ok([]) => break,
+                    _ => {}
+                }
+            }
+            Err(err) => {
+                match err.kind() {
+                    ErrorKind::ConnectionClosed | ErrorKind::SerdeJsonDe(_) => {}
+                    _ => {
+                        eprintln!("Worker error: {:?}", err);
+                    }
+                }
+                let _ = stream.shutdown();
+                break;
+            }
+        }
+    }
+    Ok(())
 }

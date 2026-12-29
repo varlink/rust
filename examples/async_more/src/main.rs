@@ -255,6 +255,36 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn first_reply_arrives_while_handler_is_asleep() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use varlink::server_async::{handle_connection, AsyncStream};
+
+        let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+        let handler = org_example_more::new(Arc::new(MoreService {
+            sleep_duration: Duration::from_secs(60),
+        }));
+        let task = tokio::spawn(handle_connection(
+            AsyncStream::UNIX(server),
+            Arc::new(handler),
+        ));
+        client.write_all(b"{\"method\":\"org.example.more.TestMore\",\"parameters\":{\"n\":1},\"more\":true}\0").await.unwrap();
+        let mut frame = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            BufReader::new(client).read_until(0, &mut frame),
+        )
+        .await
+        .expect("first reply was buffered")
+        .unwrap();
+        task.abort();
+        assert_eq!(frame.pop(), Some(0));
+        let reply: varlink::Reply = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(reply.continues, Some(true));
+        assert_eq!(reply.parameters.unwrap()["state"]["start"], true);
+    }
+
     #[tokio::test]
     async fn test_async_more() {
         let addr = "127.0.0.1:9996";

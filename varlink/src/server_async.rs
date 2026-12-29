@@ -444,19 +444,37 @@ pub async fn handle_connection<H: AsyncConnectionHandler>(
         // Feed data into the sans-io server
         server.handle_input(&buf[..n])?;
 
-        // Let the handler process all pending events
-        upgraded_iface = handler.handle(&mut server, upgraded_iface.clone()).await?;
+        // The handler borrows the server until it completes. Drain its output
+        // whenever it yields, before polling it for more work.
+        let outgoing = Arc::clone(&server.send_buf);
+        let mut handling = handler.handle(&mut server, upgraded_iface);
+        loop {
+            let status = std::future::poll_fn(|cx| {
+                use std::task::Poll;
+                let status = handling.as_mut().poll(cx);
+                if status.is_pending() && outgoing.lock().unwrap().is_empty() {
+                    Poll::Pending
+                } else {
+                    Poll::Ready(status)
+                }
+            })
+            .await;
 
-        // Send all pending transmits
-        while let Some(transmit) = server.poll_transmit() {
-            stream
-                .write_all(&transmit.payload)
-                .await
-                .map_err(|_| context!(ErrorKind::ConnectionClosed))?;
-            stream
-                .flush()
-                .await
-                .map_err(|_| context!(ErrorKind::ConnectionClosed))?;
+            let pending = std::mem::take(&mut *outgoing.lock().unwrap());
+            for transmit in pending {
+                stream
+                    .write_all(&transmit.payload)
+                    .await
+                    .map_err(|_| context!(ErrorKind::ConnectionClosed))?;
+                stream
+                    .flush()
+                    .await
+                    .map_err(|_| context!(ErrorKind::ConnectionClosed))?;
+            }
+            if let std::task::Poll::Ready(result) = status {
+                upgraded_iface = result?;
+                break;
+            }
         }
     }
 }

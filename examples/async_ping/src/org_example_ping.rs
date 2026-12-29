@@ -153,26 +153,29 @@ pub trait Call_Ping: VarlinkCallError + Send {
 }
 #[allow(dead_code)]
 #[derive(Default)]
-pub struct AsyncCall {
+pub struct AsyncCall<'a> {
+    server: Option<&'a mut varlink::sansio::Server>,
     continues: bool,
     more: bool,
     oneway: bool,
     replies: Vec<varlink::Reply>,
 }
-impl AsyncCall {
+impl AsyncCall<'_> {
     pub fn new(more: bool, oneway: bool) -> Self {
         AsyncCall {
+            server: None,
             continues: false,
             more,
             oneway,
             replies: Vec::new(),
         }
     }
+    #[allow(dead_code)]
     pub fn take_replies(&mut self) -> Vec<varlink::Reply> {
         std::mem::take(&mut self.replies)
     }
 }
-impl varlink::CallTrait for AsyncCall {
+impl varlink::CallTrait for AsyncCall<'_> {
     fn reply_struct(&mut self, mut reply: varlink::Reply) -> varlink::Result<()> {
         if self.continues {
             if !self.more {
@@ -180,8 +183,13 @@ impl varlink::CallTrait for AsyncCall {
             }
             reply.continues = Some(true);
         }
-        self.replies.push(reply);
-        Ok(())
+        match &mut self.server {
+            Some(server) => server.send_reply(reply),
+            None => {
+                self.replies.push(reply);
+                Ok(())
+            }
+        }
     }
     fn set_continues(&mut self, cont: bool) {
         self.continues = cont;
@@ -197,8 +205,8 @@ impl varlink::CallTrait for AsyncCall {
         None
     }
 }
-impl VarlinkCallError for AsyncCall {}
-impl Call_Ping for AsyncCall {}
+impl VarlinkCallError for AsyncCall<'_> {}
+impl Call_Ping for AsyncCall<'_> {}
 #[async_trait]
 #[allow(dead_code)]
 pub trait VarlinkInterface {
@@ -255,6 +263,7 @@ impl varlink::AsyncConnectionHandler for VarlinkInterfaceHandler {
                     let more = request.more.unwrap_or(false);
                     let oneway = request.oneway.unwrap_or(false);
                     let mut call = AsyncCall::new(more, oneway);
+                    call.server = Some(server);
                     match request.method.as_ref() {
                         "org.example.ping.Ping" => {
                             if let Some(args) = request.parameters {
@@ -276,9 +285,6 @@ impl varlink::AsyncConnectionHandler for VarlinkInterfaceHandler {
                         method => {
                             call.reply_method_not_found(method.to_string())?;
                         }
-                    }
-                    for reply in call.take_replies() {
-                        server.send_reply(reply)?;
                     }
                 }
                 varlink::sansio::ServerEvent::Upgrade { interface } => {

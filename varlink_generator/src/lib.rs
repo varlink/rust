@@ -612,7 +612,7 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
 
             // Add impl for AsyncCall
             async_call_impls.extend(quote!(
-                impl #call_name for AsyncCall {}
+                impl #call_name for AsyncCall<'_> {}
             ));
 
             let mut in_field_names = Vec::new();
@@ -652,16 +652,18 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
             // AsyncCall: A Send-safe call wrapper for async contexts
             #[allow(dead_code)]
             #[derive(Default)]
-            pub struct AsyncCall {
+            pub struct AsyncCall<'a> {
+                server: Option<&'a mut varlink::sansio::Server>,
                 continues: bool,
                 more: bool,
                 oneway: bool,
                 replies: Vec<varlink::Reply>,
             }
 
-            impl AsyncCall {
+            impl AsyncCall<'_> {
                 pub fn new(more: bool, oneway: bool) -> Self {
                     AsyncCall {
+                        server: None,
                         continues: false,
                         more,
                         oneway,
@@ -669,12 +671,13 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                     }
                 }
 
+                #[allow(dead_code)]
                 pub fn take_replies(&mut self) -> Vec<varlink::Reply> {
                     std::mem::take(&mut self.replies)
                 }
             }
 
-            impl varlink::CallTrait for AsyncCall {
+            impl varlink::CallTrait for AsyncCall<'_> {
                 fn reply_struct(&mut self, mut reply: varlink::Reply) -> varlink::Result<()> {
                     if self.continues {
                         // Check consistency: if continues is set but client didn't want more
@@ -684,8 +687,13 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                         // Set continues flag on reply
                         reply.continues = Some(true);
                     }
-                    self.replies.push(reply);
-                    Ok(())
+                    match &mut self.server {
+                        Some(server) => server.send_reply(reply),
+                        None => {
+                            self.replies.push(reply);
+                            Ok(())
+                        }
+                    }
                 }
 
                 fn set_continues(&mut self, cont: bool) {
@@ -709,7 +717,7 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                 }
             }
 
-            impl VarlinkCallError for AsyncCall {}
+            impl VarlinkCallError for AsyncCall<'_> {}
 
             #async_call_impls
 
@@ -770,17 +778,13 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                                 let more = request.more.unwrap_or(false);
                                 let oneway = request.oneway.unwrap_or(false);
                                 let mut call = AsyncCall::new(more, oneway);
+                                call.server = Some(server);
 
                                 match request.method.as_ref() {
                                     #async_dispatch_arms
                                     method => {
                                         call.reply_method_not_found(method.to_string())?;
                                     }
-                                }
-
-                                // Send all collected replies
-                                for reply in call.take_replies() {
-                                    server.send_reply(reply)?;
                                 }
                             }
                             varlink::sansio::ServerEvent::Upgrade { interface } => {

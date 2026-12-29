@@ -6,6 +6,7 @@ use super::protocol::{parse_message, parse_request, serialize_reply};
 use super::types::{ParseResult, ServerEvent, Transmit};
 use crate::{Reply, Result};
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// Server connection state
 #[derive(Debug, Clone, PartialEq)]
@@ -70,7 +71,7 @@ pub struct Server {
     /// Current state
     state: ServerState,
     /// Outgoing transmit queue
-    send_buf: VecDeque<Transmit>,
+    pub(crate) send_buf: Arc<Mutex<VecDeque<Transmit>>>,
     /// Incoming receive buffer
     recv_buf: Vec<u8>,
     /// Pending events queue
@@ -85,7 +86,7 @@ impl Server {
     pub fn new() -> Self {
         Self {
             state: ServerState::Receiving,
-            send_buf: VecDeque::new(),
+            send_buf: Default::default(),
             recv_buf: Vec::new(),
             pending_events: VecDeque::new(),
             oneway: false,
@@ -174,7 +175,10 @@ impl Server {
         // neither its result nor an error.
         if !self.oneway {
             let payload = serialize_reply(&reply)?;
-            self.send_buf.push_back(Transmit::new(payload));
+            self.send_buf
+                .lock()
+                .unwrap()
+                .push_back(Transmit::new(payload));
         }
 
         // If this is the last reply (continues = false or None), go back to receiving
@@ -195,7 +199,7 @@ impl Server {
     /// `Some(Transmit)` if there is data to send, or `None` if the send
     /// buffer is empty.
     pub fn poll_transmit(&mut self) -> Option<Transmit> {
-        self.send_buf.pop_front()
+        self.send_buf.lock().unwrap().pop_front()
     }
 
     /// Poll for protocol events.

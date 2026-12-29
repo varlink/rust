@@ -1,147 +1,78 @@
-# Release Process
+# Releasing varlink
 
-This project uses [`cargo-release`](https://github.com/crate-ci/cargo-release) to automate the release process for the workspace.
+The [Release workflow](https://github.com/varlink/rust/actions/workflows/release.yml)
+runs manually on `master`. A blank **publish_tag** runs verification only.
+The workflow uses the versions committed in Cargo.toml and never bumps them.
 
-## Prerequisites
+## One-time setup
 
-Install `cargo-release`:
+In GitHub, restrict the `release` environment to deployments from the
+`master` branch. Keep branch protection enabled.
 
-```bash
-cargo install cargo-release
+A crate owner must add a GitHub Actions publisher under **Settings → Trusted
+Publishing** for each of the following crates on crates.io.
+
+- [varlink_parser](https://crates.io/crates/varlink_parser/settings/new-trusted-publisher)
+- [varlink_generator](https://crates.io/crates/varlink_generator/settings/new-trusted-publisher)
+- [varlink_derive](https://crates.io/crates/varlink_derive/settings/new-trusted-publisher)
+- [varlink](https://crates.io/crates/varlink/settings/new-trusted-publisher)
+- [varlink_stdinterfaces](https://crates.io/crates/varlink_stdinterfaces/settings/new-trusted-publisher)
+- [varlink-cli](https://crates.io/crates/varlink-cli/settings/new-trusted-publisher)
+
+| Setting | Value |
+| --- | --- |
+| Repository owner | `varlink` |
+| Repository name | `rust` |
+| Workflow filename | `release.yml` |
+| Environment | `release` |
+
+Only the publish job can request a [short-lived crates.io token](https://crates.io/docs/trusted-publishing).
+No Cargo token needs to be stored in GitHub. Register new crates before adding
+them to the list in `.github/release-plan.sh`.
+
+## Prepare a release PR
+
+1. Choose versions using semantic versioning. Coordinate the major versions of
+   `varlink`, `varlink_generator`, `varlink_derive` and `varlink_stdinterfaces`.
+   Version the parser and CLI independently.
+2. Update the crate manifests, workspace dependency requirements and Cargo.lock.
+   If using cargo-release, use the `cargo release version` subcommand for
+   version changes only. Leave examples and certification unpublished.
+3. Review the diff, run the workspace tests and merge the version PR. Check
+   that no new version has already been published or tagged.
+
+## Verify and publish
+
+Run a dry run from Actions or with the GitHub CLI.
+
+```sh
+gh workflow run release.yml --ref master
 ```
 
-## Release Workflow
+Check the selected commit and the **Check release versions** log. Each crate
+without a `<crate>-v<version>` tag is included. When all versions are tagged,
+a dry run verifies the whole publishable workspace. Verification runs formatting,
+Clippy, tests, documentation and Cargo's packaging checks without OIDC access.
 
-### 1. Prepare for Release
+To publish, enter the exact new `varlink` tag. For example, if the manifest
+version is 14.0.0, run the following command.
 
-Before releasing, ensure:
-- All tests pass: `cargo test --all --all-features`
-- Code is formatted: `cargo fmt --all`
-- Lints pass: `cargo clippy --all --all-features`
-- Documentation builds: `cargo doc --all --all-features --no-deps`
-- The working directory is clean (commit any pending changes)
-
-### 2. Dry Run
-
-Always do a dry run first to see what will happen:
-
-```bash
-# Patch release (0.0.x)
-cargo release --workspace patch --dry-run
-
-# Minor release (0.x.0)
-cargo release --workspace minor --dry-run
-
-# Major release (x.0.0)
-cargo release --workspace major --dry-run
+```sh
+gh workflow run release.yml --ref master -f publish_tag=varlink-v14.0.0
 ```
 
-Review the output carefully. It will show:
-- Which crates will be updated
-- What the new versions will be
-- What commits and tags will be created
-- The publishing order
+The workflow repeats verification, publishes the selected crates in dependency
+order, pushes the crate tags atomically and creates a GitHub release with
+generated notes. Verify the release and the versions on crates.io.
 
-### 3. Execute Release
+## Recovery
 
-Once you're satisfied with the dry run:
+If publishing fails partway through, check crates.io for successful uploads.
+Verify their packaged `.cargo_vcs_info.json` against the workflow commit before
+tagging those versions. Rerun the failed publish job using the same commit once
+the cause is fixed if no crates were uploaded. For a partial upload, publish
+only the missing versions from that commit with appropriate owner credentials,
+then create the remaining tags and GitHub release. Published versions are immutable.
 
-```bash
-# Patch release
-cargo release --workspace patch --execute
-
-# Minor release
-cargo release --workspace minor --execute
-
-# Major release
-cargo release --workspace major --execute
-```
-
-This will:
-1. Update version numbers in all `Cargo.toml` files
-2. Update dependency versions between workspace crates
-3. Create a git commit with the version changes
-4. Create git tags (one per crate: `v<version>`)
-5. Publish crates to crates.io in dependency order
-
-### 4. Push to GitHub
-
-The release process does NOT automatically push (configured in `release.toml`). After reviewing the commits and tags locally:
-
-```bash
-# Push commits
-git push origin master
-
-# Push all tags
-git push origin --tags
-```
-
-### 5. Create GitHub Release (Optional)
-
-You can manually create a GitHub release from the tags, or use the GitHub CLI:
-
-```bash
-gh release create v11.0.2 --generate-notes
-```
-
-## Troubleshooting
-
-### Publishing Failed Midway
-
-If publishing fails for a crate after some crates have already been published:
-
-1. Fix the issue (e.g., update metadata, fix tests)
-2. Re-run `cargo release` - it will skip already-published crates
-3. Or manually publish the remaining crates: `cargo publish -p <crate-name>`
-
-### Wrong Version Released
-
-If you published the wrong version:
-
-1. You cannot unpublish from crates.io (versions are immutable)
-2. You can yank the version: `cargo yank --vers <version> <crate-name>`
-3. Release a new corrected version
-
-### Undo Before Publishing
-
-If you created commits/tags but haven't pushed or published yet:
-
-```bash
-# Remove the last commit (keeps changes)
-git reset --soft HEAD~1
-
-# Delete local tags
-git tag -d v11.0.2  # repeat for each tag
-```
-
-## Release Strategy
-
-### Version Coordination
-
-This workspace uses **coordinated versioning** for core crates:
-- `varlink`, `varlink_generator`, `varlink_stdinterfaces` share major version numbers
-- `varlink_parser` has independent versioning (currently v5.x)
-- `varlink_derive` has independent versioning (currently v10.x)
-
-### When to Release
-
-**Patch Release (x.y.Z):**
-- Bug fixes
-- Documentation updates
-- Performance improvements (no API changes)
-
-**Minor Release (x.Y.0):**
-- New features (backward compatible)
-- New async functionality
-- Deprecations (but not removals)
-
-**Major Release (X.0.0):**
-- Breaking API changes
-- Removal of deprecated features
-- Major architectural changes
-
-## Configuration Files
-
-- `release.toml` - Main cargo-release configuration
-- `Cargo.toml` (workspace root) - Workspace-level release metadata
-- Each crate's `Cargo.toml` - Individual crate versions and dependencies
+If only the GitHub release job fails, rerun that job. It accepts tags already
+pointing at the release commit and refuses to move existing tags.

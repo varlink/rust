@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 'Leave blank for a dry run. To publish, enter the new varlink tag (e.g. varlink-v14.0.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'varlink/rust' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+      tags: ${{ steps.plan.outputs.tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup default stable
+      - name: Check release versions
+        id: plan
+        env:
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: bash .github/release-plan.sh
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace --all-features
+      - run: cargo doc --locked --workspace --all-features --no-deps
+      - name: Verify packages without uploading
+        env:
+          PACKAGES: ${{ steps.plan.outputs.packages }}
+        run: |
+          read -ra args <<< "$PACKAGES"
+          cargo publish --locked --dry-run "${args[@]}"
+
+  publish:
+    needs: verify
+    if: inputs.publish_tag != ''
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup default stable
+      - id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish verified packages to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          PACKAGES: ${{ needs.verify.outputs.packages }}
+        run: |
+          read -ra args <<< "$PACKAGES"
+          cargo publish --locked "${args[@]}"
+
+  release:
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Tag the published commit and create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ needs.verify.outputs.tags }}
+          RELEASE_TAG: ${{ inputs.publish_tag }}
+        run: |
+          read -ra tags <<< "$TAGS"
+          refs=()
+          for tag in "${tags[@]}"; do
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+            else
+              git tag "$tag" "$GITHUB_SHA"
+            fi
+            refs+=("refs/tags/$tag")
+          done
+          git push --atomic origin "${refs[@]}"
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes

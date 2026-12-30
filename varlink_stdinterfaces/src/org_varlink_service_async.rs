@@ -217,23 +217,23 @@ pub trait VarlinkCallError: varlink::CallTrait {
     }
 }
 impl VarlinkCallError for varlink::Call<'_> {}
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct InterfaceNotFound_Args {
     pub r#interface: String,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct InvalidParameter_Args {
     pub r#parameter: String,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct MethodNotFound_Args {
     pub r#method: String,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct MethodNotImplemented_Args {
     pub r#method: String,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct GetInfo_Reply {
     pub r#vendor: String,
     pub r#product: String,
@@ -242,7 +242,7 @@ pub struct GetInfo_Reply {
     pub r#interfaces: Vec<String>,
 }
 impl varlink::VarlinkReply for GetInfo_Reply {}
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct GetInfo_Args {}
 #[allow(dead_code)]
 pub trait Call_GetInfo: VarlinkCallError + Send {
@@ -266,12 +266,12 @@ pub trait Call_GetInfo: VarlinkCallError + Send {
         )
     }
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct GetInterfaceDescription_Reply {
     pub r#description: String,
 }
 impl varlink::VarlinkReply for GetInterfaceDescription_Reply {}
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct GetInterfaceDescription_Args {
     pub r#interface: String,
 }
@@ -283,34 +283,61 @@ pub trait Call_GetInterfaceDescription: VarlinkCallError + Send {
 }
 #[allow(dead_code)]
 #[derive(Default)]
-pub struct AsyncCall {
-    reply: Option<varlink::Reply>,
+pub struct AsyncCall<'a> {
+    server: Option<&'a mut varlink::sansio::Server>,
+    continues: bool,
+    more: bool,
+    oneway: bool,
+    replies: Vec<varlink::Reply>,
 }
-impl AsyncCall {
-    pub fn take_reply(&mut self) -> Option<varlink::Reply> {
-        self.reply.take()
+impl AsyncCall<'_> {
+    pub fn new(more: bool, oneway: bool) -> Self {
+        AsyncCall {
+            server: None,
+            continues: false,
+            more,
+            oneway,
+            replies: Vec::new(),
+        }
+    }
+    #[allow(dead_code)]
+    pub fn take_replies(&mut self) -> Vec<varlink::Reply> {
+        std::mem::take(&mut self.replies)
     }
 }
-impl varlink::CallTrait for AsyncCall {
-    fn reply_struct(&mut self, reply: varlink::Reply) -> varlink::Result<()> {
-        self.reply = Some(reply);
-        Ok(())
+impl varlink::CallTrait for AsyncCall<'_> {
+    fn reply_struct(&mut self, mut reply: varlink::Reply) -> varlink::Result<()> {
+        if self.continues {
+            if !self.more {
+                return Err(varlink::context!(varlink::ErrorKind::CallContinuesMismatch));
+            }
+            reply.continues = Some(true);
+        }
+        match &mut self.server {
+            Some(server) => server.send_reply(reply),
+            None => {
+                self.replies.push(reply);
+                Ok(())
+            }
+        }
     }
-    fn set_continues(&mut self, _cont: bool) {}
+    fn set_continues(&mut self, cont: bool) {
+        self.continues = cont;
+    }
     fn to_upgraded(&mut self) {}
     fn is_oneway(&self) -> bool {
-        false
+        self.oneway
     }
     fn wants_more(&self) -> bool {
-        false
+        self.more
     }
     fn get_request(&self) -> Option<&varlink::Request<'_>> {
         None
     }
 }
-impl VarlinkCallError for AsyncCall {}
-impl Call_GetInfo for AsyncCall {}
-impl Call_GetInterfaceDescription for AsyncCall {}
+impl VarlinkCallError for AsyncCall<'_> {}
+impl Call_GetInfo for AsyncCall<'_> {}
+impl Call_GetInterfaceDescription for AsyncCall<'_> {}
 #[async_trait]
 #[allow(dead_code)]
 pub trait VarlinkInterface {
@@ -380,7 +407,10 @@ impl varlink::AsyncConnectionHandler for VarlinkInterfaceHandler {
         while let Some(event) = server.poll_event() {
             match event {
                 varlink::sansio::ServerEvent::Request { request } => {
-                    let mut call = AsyncCall::default();
+                    let more = request.more.unwrap_or(false);
+                    let oneway = request.oneway.unwrap_or(false);
+                    let mut call = AsyncCall::new(more, oneway);
+                    call.server = Some(server);
                     match request.method.as_ref() {
                         "org.varlink.service.GetInfo" => {
                             self.inner
@@ -404,21 +434,12 @@ impl varlink::AsyncConnectionHandler for VarlinkInterfaceHandler {
                                     )
                                     .await?;
                             } else {
-                                VarlinkCallError::reply_invalid_parameter(
-                                    &mut call,
-                                    "parameters".into(),
-                                )?;
+                                CallTrait::reply_invalid_parameter(&mut call, "parameters".into())?;
                             }
                         }
                         method => {
-                            VarlinkCallError::reply_method_not_found(
-                                &mut call,
-                                method.to_string(),
-                            )?;
+                            CallTrait::reply_method_not_found(&mut call, method.to_string())?;
                         }
-                    }
-                    if let Some(reply) = call.take_reply() {
-                        server.send_reply(reply)?;
                     }
                 }
                 varlink::sansio::ServerEvent::Upgrade { interface } => {
@@ -427,5 +448,13 @@ impl varlink::AsyncConnectionHandler for VarlinkInterfaceHandler {
             }
         }
         Ok(None)
+    }
+}
+impl varlink::AsyncInterface for VarlinkInterfaceHandler {
+    fn get_name(&self) -> &'static str {
+        "org.varlink.service"
+    }
+    fn get_description(&self) -> &'static str {
+        "# The Varlink Service Interface is provided by every varlink service. It\n# describes the service and the interfaces it implements.\ninterface org.varlink.service\n\n# Get a list of all the interfaces a service provides and information\n# about the implementation.\nmethod GetInfo() -> (\n  vendor: string,\n  product: string,\n  version: string,\n  url: string,\n  interfaces: []string\n)\n\n# Get the description of an interface that is implemented by this service.\nmethod GetInterfaceDescription(interface: string) -> (description: string)\n\n# The requested interface was not found.\nerror InterfaceNotFound (interface: string)\n\n# The requested method was not found\nerror MethodNotFound (method: string)\n\n# The interface defines the requested method, but the service does not\n# implement it.\nerror MethodNotImplemented (method: string)\n\n# One of the passed parameters is invalid.\nerror InvalidParameter (parameter: string)\n"
     }
 }

@@ -704,9 +704,11 @@ dependencies = [
 name = "varlink_derive"
 version = "13.0.0"
 dependencies = [
+ "async-trait",
  "serde",
  "serde_derive",
  "serde_json",
+ "tokio",
  "varlink",
  "varlink_generator",
 ]

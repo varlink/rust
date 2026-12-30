@@ -273,13 +273,13 @@ impl varlink::Interface for VarlinkInterfaceProxy {
                         Ok(v) => v,
                         Err(e) => {
                             let es = format!("{}", e);
-                            let _ = call.reply_invalid_parameter(es.clone());
+                            let _ = CallTrait::reply_invalid_parameter(call, es.clone());
                             return Err(varlink::context!(varlink::ErrorKind::SerdeJsonDe(es)));
                         }
                     };
                     self.inner.ping(call as &mut dyn Call_Ping, args.r#ping)
                 } else {
-                    call.reply_invalid_parameter("parameters".into())
+                    CallTrait::reply_invalid_parameter(call, "parameters".into())
                 }
             }
             "org.example.more.StopServing" => {
@@ -291,17 +291,17 @@ impl varlink::Interface for VarlinkInterfaceProxy {
                         Ok(v) => v,
                         Err(e) => {
                             let es = format!("{}", e);
-                            let _ = call.reply_invalid_parameter(es.clone());
+                            let _ = CallTrait::reply_invalid_parameter(call, es.clone());
                             return Err(varlink::context!(varlink::ErrorKind::SerdeJsonDe(es)));
                         }
                     };
                     self.inner
                         .test_more(call as &mut dyn Call_TestMore, args.r#n)
                 } else {
-                    call.reply_invalid_parameter("parameters".into())
+                    CallTrait::reply_invalid_parameter(call, "parameters".into())
                 }
             }
-            m => call.reply_method_not_found(String::from(m)),
+            m => CallTrait::reply_method_not_found(call, String::from(m)),
         }
     }
 }

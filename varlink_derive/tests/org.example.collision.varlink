@@ -1,0 +1,4 @@
+interface org.example.collision
+method Check(value: string) -> ()
+error InvalidParameter(code: int)
+error MethodNotFound()

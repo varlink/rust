@@ -568,7 +568,8 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
             ));
         }
 
-        // #server_method_impls
+        // Qualify protocol errors because the interface can declare errors
+        // with the same names but different parameters.
         {
             let in_field_names = in_field_names.iter();
 
@@ -580,13 +581,13 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                                 Ok(v) => v,
                                 Err(e) => {
                                     let es = format!("{}", e);
-                                    let _ = call.reply_invalid_parameter(es.clone());
+                                    let _ = CallTrait::reply_invalid_parameter(call, es.clone());
                                     return Err(varlink::context!(varlink::ErrorKind::SerdeJsonDe(es)));
                                 }
                             };
                             self.inner.#method_name(call as &mut dyn #call_name, #(args.#in_field_names),*)
                         } else {
-                            call.reply_invalid_parameter("parameters".into())
+                            CallTrait::reply_invalid_parameter(call, "parameters".into())
                         }
                     },
                 ));
@@ -635,7 +636,7 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                             })?;
                             self.inner.#method_name(&mut call as &mut dyn #call_name, #(args.#in_field_names_iter),*).await?;
                         } else {
-                            call.reply_invalid_parameter("parameters".into())?;
+                            CallTrait::reply_invalid_parameter(&mut call, "parameters".into())?;
                         }
                     }
                 ));
@@ -783,7 +784,7 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                                 match request.method.as_ref() {
                                     #async_dispatch_arms
                                     method => {
-                                        call.reply_method_not_found(method.to_string())?;
+                                        CallTrait::reply_method_not_found(&mut call, method.to_string())?;
                                     }
                                 }
                             }
@@ -873,7 +874,7 @@ fn varlink_to_rust(idl: &IDL, options: &GeneratorOptions, tosource: bool) -> Res
                     match req.method.as_ref() {
                         #server_method_impls
                         m => {
-                            call.reply_method_not_found(String::from(m))
+                            CallTrait::reply_method_not_found(call, String::from(m))
                         }
                     }
                 }

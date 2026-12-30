@@ -340,7 +340,7 @@ impl varlink::AsyncConnectionHandler for VarlinkInterfaceHandler {
                                     .ping(&mut call as &mut dyn Call_Ping, args.r#ping)
                                     .await?;
                             } else {
-                                call.reply_invalid_parameter("parameters".into())?;
+                                CallTrait::reply_invalid_parameter(&mut call, "parameters".into())?;
                             }
                         }
                         "org.example.more.StopServing" => {
@@ -362,11 +362,11 @@ impl varlink::AsyncConnectionHandler for VarlinkInterfaceHandler {
                                     .test_more(&mut call as &mut dyn Call_TestMore, args.r#n)
                                     .await?;
                             } else {
-                                call.reply_invalid_parameter("parameters".into())?;
+                                CallTrait::reply_invalid_parameter(&mut call, "parameters".into())?;
                             }
                         }
                         method => {
-                            call.reply_method_not_found(method.to_string())?;
+                            CallTrait::reply_method_not_found(&mut call, method.to_string())?;
                         }
                     }
                 }

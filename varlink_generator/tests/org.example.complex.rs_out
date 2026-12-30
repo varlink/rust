@@ -459,14 +459,14 @@ impl varlink::Interface for VarlinkInterfaceProxy {
                         Ok(v) => v,
                         Err(e) => {
                             let es = format!("{}", e);
-                            let _ = call.reply_invalid_parameter(es.clone());
+                            let _ = CallTrait::reply_invalid_parameter(call, es.clone());
                             return Err(varlink::context!(varlink::ErrorKind::SerdeJsonDe(es)));
                         }
                     };
                     self.inner
                         .baz(call as &mut dyn Call_Baz, args.self_, args.r#type)
                 } else {
-                    call.reply_invalid_parameter("parameters".into())
+                    CallTrait::reply_invalid_parameter(call, "parameters".into())
                 }
             }
             "org.example.complex.Foo" => {
@@ -475,7 +475,7 @@ impl varlink::Interface for VarlinkInterfaceProxy {
                         Ok(v) => v,
                         Err(e) => {
                             let es = format!("{}", e);
-                            let _ = call.reply_invalid_parameter(es.clone());
+                            let _ = CallTrait::reply_invalid_parameter(call, es.clone());
                             return Err(varlink::context!(varlink::ErrorKind::SerdeJsonDe(es)));
                         }
                     };
@@ -486,10 +486,10 @@ impl varlink::Interface for VarlinkInterfaceProxy {
                         args.r#interface,
                     )
                 } else {
-                    call.reply_invalid_parameter("parameters".into())
+                    CallTrait::reply_invalid_parameter(call, "parameters".into())
                 }
             }
-            m => call.reply_method_not_found(String::from(m)),
+            m => CallTrait::reply_method_not_found(call, String::from(m)),
         }
     }
 }

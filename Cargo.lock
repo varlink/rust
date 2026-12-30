@@ -392,9 +392,9 @@ checksum = "132dca9b868d927b35b5dd728167b2dee150eb1ad686008fc71ccb298b776fca"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.16"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b3cff922bd51709b605d9ead9aa71031d81447142d828eb4a6eba76fe619f9b"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "ping"
@@ -654,7 +654,7 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "varlink"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "async-trait",
  "libc",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "varlink-cli"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "varlink_derive"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "varlink_generator"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "getopts",
  "proc-macro2",
@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "varlink_parser"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "colored",
  "peg",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "varlink_stdinterfaces"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "async-trait",
  "serde",
